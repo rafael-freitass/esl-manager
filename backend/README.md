@@ -1,38 +1,26 @@
-# Backend — ESL Manager
+# Backend
 
-API REST responsável pelo catálogo de produtos, cadastro de etiquetas,
-associações e sincronização de conteúdo com dispositivos na rede local.
+O backend é a API do ESL Manager. Ele guarda produtos e etiquetas no PostgreSQL,
+aplica as regras de associação e envia atualizações para dispositivos pela rede.
 
-[Visão geral do projeto](../README.md) · [Frontend](../frontend/README.md)
+[Visão geral do projeto](../README.md) · [Frontend](../frontend/README.md) · [Simulador](../esl-simulator/README.md)
 
-## Tecnologias e organização
+## O que é necessário
 
-O `pom.xml` declara Java 25 e Spring Boot 4.1.2, com Spring Web MVC, Spring Data
-JPA, Jakarta Validation e driver PostgreSQL. O Maven Wrapper configura Maven
-3.10.0. Os dados são persistidos nas tabelas `produtos` e `etiquetas`.
+- JDK 25.
+- PostgreSQL em execução.
+- O Maven não precisa ser instalado: o projeto inclui o Maven Wrapper.
 
-Os pacotes ficam em `src/main/java/br/edu/ifpr/eslmanager/`:
+## Preparar e iniciar
 
-| Pacote            | Responsabilidade                                                        |
-| ----------------- | ----------------------------------------------------------------------- |
-| `api` e `api/dto` | Controllers REST, validação de entrada, respostas e tratamento de erros |
-| `domain`          | Entidades, estados de sincronização e regras de limpeza                 |
-| `repository`      | Persistência JPA, bloqueios e atualizações condicionais de versão       |
-| `service`         | Operações transacionais, eventos e execução assíncrona                  |
-| `adapter`         | Contrato de transporte e implementação HTTP/JSON                        |
-
-## Configuração e execução
-
-Requisitos: JDK 25 e um PostgreSQL acessível. A versão do PostgreSQL não está
-fixada no repositório. Não é necessário instalar Maven separadamente.
-
-Crie o banco antes da primeira execução:
+Os exemplos abaixo usam Bash. Crie o banco uma vez, com um usuário que tenha
+permissão para criar bancos:
 
 ```bash
 psql -h localhost -U postgres -c 'CREATE DATABASE esl_manager;'
 ```
 
-Execute os comandos abaixo dentro de `backend/`:
+Na pasta `backend/`, informe as credenciais do PostgreSQL e inicie a API:
 
 ```bash
 export DB_USERNAME=postgres
@@ -41,184 +29,96 @@ export DB_PASSWORD
 bash mvnw spring-boot:run
 ```
 
-No Windows, use `mvnw.cmd spring-boot:run` e defina as variáveis de ambiente no
-terminal correspondente. A API utiliza a porta `8080` por padrão.
-
-| Variável de ambiente    | Padrão                                         | Finalidade                                            |
-| ----------------------- | ---------------------------------------------- | ----------------------------------------------------- |
-| `DB_USERNAME`           | `postgres`                                     | Usuário do banco                                      |
-| `DB_PASSWORD`           | Sem padrão; obrigatória                        | Senha do banco                                        |
-| `SPRING_DATASOURCE_URL` | `jdbc:postgresql://localhost:5432/esl_manager` | Sobrescreve o endereço JDBC configurado               |
-| `SERVER_PORT`           | `8080`                                         | Sobrescreve a porta HTTP do Spring Boot               |
-| `ESL_HTTP_TIMEOUT`      | `7s`                                           | Prazo positivo para conexão e resposta do dispositivo |
-
-A configuração está em `src/main/resources/application.properties`. O backend
-não carrega arquivos `.env` por conta própria: exporte as variáveis no processo
-que inicia o Java. O Hibernate usa `ddl-auto=update`; não há migrações versionadas
-nem carga inicial de dados incluídas.
-
-## API REST
-
-Base local: `http://localhost:8080`. Requisições com corpo usam
-`Content-Type: application/json`. As listagens retornam arrays sem paginação.
-
-### Produtos
-
-| Método   | Caminho                              | Corpo / comportamento                                                                      |
-| -------- | ------------------------------------ | ------------------------------------------------------------------------------------------ |
-| `GET`    | `/api/produtos`                      | Lista produtos ordenados por nome                                                          |
-| `POST`   | `/api/produtos`                      | `{ "codigoBarras": "7891234567890", "nome": "Café 500 g", "preco": 19.90 }`; retorna `201` |
-| `PATCH`  | `/api/produtos/{codigoBarras}`       | `{ "nome": "Café 500 g", "preco": 21.90 }`; exige ambos os campos                          |
-| `PATCH`  | `/api/produtos/{codigoBarras}/preco` | `{ "preco": 21.90 }`                                                                       |
-| `DELETE` | `/api/produtos/{codigoBarras}`       | Exclui se não houver etiquetas associadas; retorna `204`                                   |
-
-O código de barras é único, obrigatório e limitado a 32 caracteres; o nome é
-obrigatório e limitado a 120. O preço aceita de `0` a `99999999.99`, com até duas
-casas decimais. O código de barras não é alterado pelos endpoints de atualização.
-Uma resposta de produto contém `codigoBarras`, `nome` e `preco`.
-
-### Etiquetas
-
-| Método   | Caminho                       | Corpo / comportamento                                                        |
-| -------- | ----------------------------- | ---------------------------------------------------------------------------- |
-| `GET`    | `/api/etiquetas`              | Lista; aceita `busca` por nome/código e `status=DISPONIVEL` ou `ASSOCIADA`   |
-| `GET`    | `/api/etiquetas/{id}`         | Consulta uma etiqueta                                                        |
-| `POST`   | `/api/etiquetas`              | `{ "nome": "Prateleira A1", "codigoDispositivo": "ESL-001" }`; retorna `201` |
-| `PUT`    | `/api/etiquetas/{id}`         | Mesmo corpo do cadastro; atualiza nome e código                              |
-| `DELETE` | `/api/etiquetas/{id}`         | Exclui quando permitido; retorna `204`                                       |
-| `PUT`    | `/api/etiquetas/{id}/produto` | `{ "codigoBarras": "7891234567890" }`; associa ou substitui o produto        |
-| `DELETE` | `/api/etiquetas/{id}/produto` | Desassocia e solicita limpeza; retorna a etiqueta                            |
-
-O nome é obrigatório e limitado a 24 caracteres. O código do dispositivo é
-obrigatório, único, limitado a 64 caracteres e normalizado para maiúsculas, sem
-espaços nas extremidades. Cada etiqueta referencia no máximo um produto; várias
-etiquetas podem referenciar o mesmo produto.
-
-A resposta inclui `id`, `nome`, `codigoDispositivo`, `status`,
-`codigoBarrasProduto`, `statusAtualizacao`, `erroAtualizacao`,
-`aguardandoRegistro`, `podeExcluir` e `motivoBloqueioExclusao`.
-
-### Erros e regras de exclusão
-
-O tratamento centralizado retorna `ProblemDetail`, com mensagem no campo `detail`:
-
-- `400`: falha de validação dos dados enviados.
-- `404`: produto ou etiqueta não encontrado.
-- `409`: código duplicado ou operação bloqueada por uma regra de negócio.
-
-Produtos associados não podem ser excluídos. A exclusão de etiquetas e a troca
-de código exigem ausência de produto e confirmação da limpeza da versão atual.
-A exceção é uma etiqueta recém-criada, ainda sem registro, associação ou alteração
-de versão. Renomear uma etiqueta não exige a limpeza.
-
-## Integração com dispositivos
-
-### Registro de endereço
-
-Cadastre primeiro a etiqueta pela interface ou API. Depois, o dispositivo deve
-informar seu endereço ao backend:
+A API inicia em `http://localhost:8080`. Para conferir se está respondendo,
+abra outro terminal e execute:
 
 ```bash
-curl -X POST http://localhost:8080/api/dispositivos/registro \
-  -H 'Content-Type: application/json' \
-  -d '{"codigoDispositivo":"ESL-001","host":"192.168.1.50","porta":80}'
+curl http://localhost:8080/api/produtos
 ```
 
-O retorno `200` contém `codigoDispositivo`, `host` e `porta`. A porta deve estar
-entre `1` e `65535`. São aceitos `localhost`, IPs de loopback, IPv4 privados
-(`10/8`, `172.16/12`, `192.168/16`) e IPv6 locais únicos (`fc00::/7`). Não são
-aceitos URLs, nomes DNS arbitrários, IPs públicos ou porta embutida no host.
+Um banco recém-criado retorna `[]`, pois o sistema não inclui produtos de
+exemplo. O Hibernate cria e atualiza as tabelas automaticamente.
 
-O endereço precisa ser alcançável **a partir do backend**. `localhost` aponta
-para a própria máquina ou ambiente de execução do backend. Cada registro gera
-uma nova versão e solicita envio, mesmo quando o endereço não mudou.
+No Windows, defina `DB_USERNAME` e `DB_PASSWORD` nas variáveis de ambiente e
+execute `mvnw.cmd spring-boot:run` dentro de `backend/`.
 
-### Conteúdo e confirmação
+## Testar com o frontend e o simulador
 
-O dispositivo deve implementar `POST http://{host}:{porta}/display`. Exemplo de
-corpo enviado pelo backend (a versão varia a cada alteração):
+Com o backend em execução:
 
-```json
-{
-  "codigoDispositivo": "ESL-001",
-  "versao": 3,
-  "produto": {
-    "codigoBarras": "7891234567890",
-    "nome": "Café 500 g",
-    "preco": 19.9
-  }
-}
-```
+1. Inicie o [frontend](../frontend/README.md) e abra a aplicação no navegador.
+2. Cadastre um produto e uma etiqueta na interface. Use, por exemplo, o código
+   `ESL001` para a etiqueta.
+3. Inicie o [simulador](../esl-simulator/README.md) com o mesmo código.
+4. Associe o produto à etiqueta. A janela do simulador deve mostrar o produto e
+   a interface deve indicar que a atualização foi confirmada.
+5. Altere o preço do produto e confira a atualização na janela. Depois
+   desassocie o produto e confira a mensagem **Sem produto associado**.
 
-Para limpar o display, o backend envia `"produto": null`. O dispositivo deve
-responder com HTTP `200`, `Content-Type: application/json` e confirmação (ACK):
+O teste local usa `127.0.0.1`, pois backend e simulador estão na mesma máquina.
+Para testar em máquinas diferentes, consulte a configuração de rede no README
+do simulador.
 
-```json
-{
-  "codigoDispositivo": "ESL-001",
-  "versao": 3,
-  "aplicada": true
-}
-```
+## Como funciona a sincronização
 
-O código e a versão inteira devem corresponder exatamente ao envio, e `aplicada`
-deve ser o booleano `true`. Uma resposta HTTP de sucesso sem ACK válido não
-confirma a atualização. Redirecionamentos não são seguidos.
+O dispositivo registra o código da etiqueta, o endereço IP e a porta onde
+recebe atualizações. Quando o conteúdo muda, o backend envia um `POST /display`
+com o código, a versão e os dados do produto. Para limpar a tela, envia
+`"produto": null`.
 
-### Ciclo de sincronização
+O backend só considera uma versão atualizada quando recebe HTTP `200` e um ACK
+JSON com o mesmo código e versão e `"aplicada": true`. Os estados mostrados na
+interface são:
 
-| Estado       | Significado                                                 |
-| ------------ | ----------------------------------------------------------- |
-| `PENDENTE`   | Conteúdo atual ainda não confirmado; pode aguardar registro |
-| `ENVIANDO`   | Tentativa de envio em andamento                             |
-| `ATUALIZADA` | ACK válido da versão atual persistido                       |
-| `ERRO`       | Tentativa encerrada sem confirmação válida                  |
+| Estado | Significado |
+| --- | --- |
+| `PENDENTE` | A versão ainda não foi confirmada; pode estar aguardando registro. |
+| `ENVIANDO` | O backend está enviando a versão ao dispositivo. |
+| `ATUALIZADA` | O dispositivo confirmou a versão atual. |
+| `ERRO` | O envio não foi confirmado. Registre novamente o dispositivo para tentar de novo. |
 
-Os envios são disparados após o commit da transação, em um executor com duas
-threads e fila de até 100 tarefas. O HTTP é executado fora da transação do banco.
-Atualizações condicionais por versão, código e endereço evitam que respostas
-antigas confirmem um conteúdo mais recente.
+O backend não verifica continuamente se o dispositivo está conectado. Os envios
+são assíncronos, feitos depois que a alteração foi salva no banco.
 
-Alterações efetivas de nome/preço do produto, associação, desassociação e registro
-solicitam sincronização. Repetir uma associação já existente ou uma desassociação
-já concluída no cadastro não dispara um novo envio.
+## Endpoints principais
 
-Os erros possíveis são `TIMEOUT`, `FALHA_COMUNICACAO`, `RESPOSTA_HTTP_INVALIDA`,
-`ACK_INVALIDO`, `ENVIO_NAO_AGENDADO`, `ENVIO_INTERROMPIDO` e `FALHA_INTERNA`.
-Para solicitar uma nova tentativa após falha, registre novamente o dispositivo.
-Não há retentativa periódica automática. Ao iniciar, o backend marca envios que
-ficaram em `ENVIANDO` como interrompidos; a fila não é persistente. A recuperação
-atual pressupõe uma única instância do backend.
+Todos os endpoints usam a base `http://localhost:8080` e os corpos são JSON.
 
-## Build e verificações
+| Uso | Método e caminho |
+| --- | --- |
+| Listar produtos | `GET /api/produtos` |
+| Cadastrar produto | `POST /api/produtos` |
+| Alterar nome e preço | `PATCH /api/produtos/{codigoBarras}` |
+| Excluir produto | `DELETE /api/produtos/{codigoBarras}` |
+| Listar etiquetas | `GET /api/etiquetas` |
+| Cadastrar etiqueta | `POST /api/etiquetas` |
+| Associar produto | `PUT /api/etiquetas/{id}/produto` |
+| Desassociar produto | `DELETE /api/etiquetas/{id}/produto` |
+| Registrar endereço do dispositivo | `POST /api/dispositivos/registro` |
 
-Dentro de `backend/`:
+Produtos associados não podem ser excluídos. Uma etiqueta já usada só pode ser
+excluída depois de desassociar o produto e receber a confirmação da limpeza.
+Erros de validação retornam `400`, cadastros inexistentes `404` e operações
+bloqueadas pela regra de negócio `409`.
+
+## Configurações
+
+| Variável | Padrão | Uso |
+| --- | --- | --- |
+| `DB_USERNAME` | `postgres` | Usuário do banco. |
+| `DB_PASSWORD` | Sem padrão | Senha do banco; obrigatória. |
+| `SPRING_DATASOURCE_URL` | `jdbc:postgresql://localhost:5432/esl_manager` | Endereço JDBC do banco. |
+| `SERVER_PORT` | `8080` | Porta da API. |
+| `ESL_HTTP_TIMEOUT` | `7s` | Limite de tempo para comunicação com o dispositivo. |
+
+## Limites conhecidos
+
+O backend foi preparado para uma única instância e mantém a fila de envios em
+memória. Não há autenticação, migrações versionadas do banco nem retentativas
+automáticas periódicas. Os comandos de compilação e testes estão disponíveis
+abaixo; atualmente não há testes automatizados implementados.
 
 ```bash
 bash mvnw clean package
-java -jar target/eslmanager-0.0.1-SNAPSHOT.jar
-```
-
-A execução do JAR exige as mesmas variáveis de ambiente e conexão PostgreSQL.
-Para executar testes quando forem adicionados:
-
-```bash
 bash mvnw test
 ```
-
-Há dependências de teste configuradas, mas não há classes de teste na árvore
-atual. Um build concluído não comprova a integração com banco ou hardware.
-
-## Diagnóstico
-
-| Sintoma                                    | Verificação                                                         |
-| ------------------------------------------ | ------------------------------------------------------------------- |
-| Falha ao iniciar por configuração do banco | Confira `DB_PASSWORD`, usuário, URL JDBC e existência do banco      |
-| Etiqueta pendente, aguardando registro     | Registre o código já cadastrado com host e porta acessíveis         |
-| `TIMEOUT` ou `FALHA_COMUNICACAO`           | Confira rede, porta, serviço `/display` e `ESL_HTTP_TIMEOUT`        |
-| `ACK_INVALIDO`                             | Confira tipo de conteúdo, código, versão inteira e `aplicada: true` |
-| Exclusão retorna `409`                     | Remova associações; para etiquetas, aguarde o ACK de limpeza        |
-
-Não há autenticação nem configuração explícita de CORS no backend. O frontend
-usa o proxy do Vite no desenvolvimento; uma implantação com origens distintas
-precisa configurar CORS ou um proxy que exponha a API na mesma origem.

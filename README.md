@@ -1,130 +1,45 @@
 # ESL Manager
 
-Sistema para gerenciar etiquetas eletrônicas de prateleira (Electronic Shelf
-Labels), associar produtos e enviar nome, código de barras e preço aos
-dispositivos pela rede local.
+O ESL Manager é um sistema para cadastrar produtos e etiquetas eletrônicas de prateleira (ESL), associá-los e atualizar o conteúdo exibido nas etiquetas pela rede local. O projeto reúne uma interface web, uma API e um simulador de dispositivo.
 
-O repositório reúne uma interface React, uma API Spring Boot e persistência em
-PostgreSQL. A confirmação de atualização depende da resposta do dispositivo.
+## Componentes
 
-## Funcionalidades
+- **Frontend:** interface para consultar e manter produtos e etiquetas,   gerenciar associações e acompanhar o estado das atualizações.
+- **Backend:** API que aplica as regras do sistema, persiste os dados e envia o   conteúdo às etiquetas cadastradas.
+- **Simulador:** aplicação de desktop que representa uma etiqueta. Recebe o   conteúdo enviado pelo backend e mostra o produto em sua janela.
 
-- Painel com totais de etiquetas disponíveis e associadas.
-- Cadastro, edição, busca e exclusão de produtos e etiquetas.
-- Associação e desassociação de produtos; um produto pode ter várias etiquetas.
-- Sincronização assíncrona após alterações de produto, associação ou registro do
-  dispositivo, com acompanhamento de pendências e erros.
-- Proteção contra exclusão de produtos associados e de etiquetas cuja limpeza
-  ainda não foi confirmada.
+Cada componente tem seu próprio guia com requisitos, configuração e instruções para executar:
 
-## Arquitetura
+- [Backend](backend/README.md)
+- [Frontend](frontend/README.md)
+- [Simulador](esl-simulator/README.md)
+
+## Como funciona
+
+O frontend conversa com o backend pela API. O backend armazena produtos e etiquetas no PostgreSQL; cada etiqueta pode estar associada a um produto, e um mesmo produto pode ser exibido em várias etiquetas.
+
+Quando um produto é associado, desassociado ou tem nome ou preço alterado, o backend solicita uma atualização para cada etiqueta afetada. O dispositivo recebe o conteúdo por HTTP e confirma a versão aplicada. O sistema só indica a atualização como concluída depois de receber uma confirmação válida. O simulador implementa esse fluxo para permitir testar a integração sem uma etiqueta física.
 
 ```mermaid
 flowchart LR
-    UI[Frontend React] -->|HTTP /api| API[Backend Spring Boot]
+    UI[Frontend] -->|API HTTP| API[Backend]
     API --> DB[(PostgreSQL)]
-    Dispositivo -->|POST /api/dispositivos/registro| API
-    API -->|POST /display| Dispositivo
-    Dispositivo -->|Confirmação JSON| API
+    API -->|Conteúdo da etiqueta| DEV[Dispositivo ou simulador]
+    DEV -->|Confirmação da versão| API
 ```
-
-No desenvolvimento, o Vite encaminha `/api` para o backend. O navegador consulta
-as listas periodicamente. O backend persiste as mudanças e envia o conteúdo ao
-dispositivo depois da confirmação da transação no banco.
-
-| Componente | Tecnologias declaradas                                  | Documentação                             |
-| ---------- | ------------------------------------------------------- | ---------------------------------------- |
-| Backend    | Java 25, Spring Boot 4.1.2, Spring Data JPA, PostgreSQL | [README do backend](backend/README.md)   |
-| Frontend   | React 19, TypeScript 6, Vite 8, React Router 8          | [README do frontend](frontend/README.md) |
-
-```text
-esl-manager/
-├── backend/
-│   ├── pom.xml
-│   ├── mvnw / mvnw.cmd
-│   └── src/main/
-│       ├── java/br/edu/ifpr/eslmanager/
-│       └── resources/application.properties
-├── frontend/
-│   ├── package.json / package-lock.json
-│   ├── .env.example
-│   └── src/
-└── README.md
-```
-
-## Executar localmente
-
-Tenha um JDK 25, PostgreSQL em execução e Node.js 24 com npm. O Maven Wrapper
-está incluído; a primeira execução precisa baixar o Maven e as dependências.
-Os exemplos abaixo usam Bash e partem da raiz do repositório.
-
-### 1. Preparar o banco
-
-Com um usuário PostgreSQL autorizado a criar bancos:
-
-```bash
-psql -h localhost -U postgres -c 'CREATE DATABASE esl_manager;'
-```
-
-O backend usa `localhost:5432/esl_manager`. O Hibernate cria/atualiza as tabelas
-com `ddl-auto=update`; o banco precisa existir antes de iniciar a aplicação.
-
-### 2. Iniciar o backend
-
-```bash
-cd backend
-export DB_USERNAME=postgres
-read -rsp 'Senha do PostgreSQL: ' DB_PASSWORD
-export DB_PASSWORD
-bash mvnw spring-boot:run
-```
-
-A API fica em `http://localhost:8080`. A variável `DB_PASSWORD` é obrigatória.
-Para conferir a consulta do catálogo, em outro terminal:
-
-```bash
-curl http://localhost:8080/api/produtos
-```
-
-Um banco novo retorna uma lista vazia. Não há carga inicial de produtos incluída.
-
-### 3. Iniciar o frontend
-
-Em outro terminal, a partir da raiz:
-
-```bash
-cd frontend
-npm ci
-cp .env.example .env
-npm run dev
-```
-
-Acesse o endereço exibido pelo Vite, normalmente `http://localhost:5173`.
-A configuração de exemplo já encaminha a API para `http://localhost:8080`.
 
 ## Fluxo de uso
 
-1. Cadastre um produto em **Produtos**, informando código de barras, nome e preço.
-2. Cadastre uma etiqueta em **Etiquetas**, com nome e código único do dispositivo.
-3. Faça o dispositivo registrar seu host e porta pela API, conforme o
-   [contrato de integração](backend/README.md#integração-com-dispositivos).
-4. Associe o produto à etiqueta. O backend envia o conteúdo para `/display`.
-5. Aguarde **Atualizada**, que indica confirmação da versão enviada. Alterações
-   de nome ou preço do produto geram novos envios às etiquetas associadas.
-6. Para excluir uma etiqueta já utilizada, desassocie o produto e aguarde a
-   confirmação de limpeza do display.
+1. Cadastre um produto e uma etiqueta no sistema.
+2. Inicie o dispositivo ou simulador e registre o código da etiqueta no backend.
+3. Associe o produto à etiqueta pela interface.
+4. Acompanhe o estado da sincronização e aguarde a confirmação do dispositivo.
+5. Altere o produto ou desassocie-o para enviar um novo conteúdo à etiqueta.
 
-É possível cadastrar e associar dados sem hardware conectado, mas a sincronização
-permanecerá pendente até o registro e a confirmação de um dispositivo compatível.
-Firmware e simulador não estão incluídos neste repositório.
+Produtos associados não podem ser excluídos. Para excluir uma etiqueta que já foi usada, é necessário desassociar o produto e aguardar a confirmação de que o display foi limpo.
 
-## Estado atual e verificações
+## Observações
 
-O backend foi estruturado para uma única instância, com fila de envio em memória.
-Não há autenticação, autorização, migrações versionadas de banco ou configuração
-de implantação incluídas. O estado de sincronização representa a confirmação do
-conteúdo, sem monitoramento contínuo de conectividade do dispositivo.
+O sistema não inclui carga inicial de produtos. Sem um dispositivo registrado e acessível, as atualizações ficam pendentes ou apresentam falha de comunicação. O estado **Atualizada** representa a confirmação do conteúdo enviado; não é uma verificação contínua de conectividade.
 
-Há dependências de teste no backend e um comando Vitest no frontend, mas a árvore
-atual não contém testes automatizados. Os READMEs específicos descrevem os
-comandos de build, análise estática e as configurações de cada módulo.
+Para preparar o ambiente e executar cada parte, consulte os guias específicos acima.
